@@ -5,8 +5,10 @@
  * - El usuario `demo@zonacoworking.com` NUNCA se agrega a las listas de autorización
  *   ni a las reglas de Firestore de producción (`juego-impostor-234c7`).
  * - El entorno demo DEBE apuntar a un proyecto Firebase independiente configurado
- *   mediante variables de entorno `VITE_DEMO_FIREBASE_*`.
+ *   mediante variables de entorno `VITE_DEMO_FIREBASE_*` (con respaldo público en
+ *   `src/demo/demoFirebaseConfig.json` para builds publicados).
  */
+import demoFallbackConfig from '../demo/demoFirebaseConfig.json';
 
 export const DEMO_EMAIL = 'demo@zonacoworking.com';
 export const DEMO_DISPLAY_NAME = 'Usuario Demo';
@@ -59,15 +61,40 @@ export function readDemoFirebaseConfig(): {
 } {
   // IMPORTANTE: usar referencias literales a `import.meta.env.VITE_DEMO_FIREBASE_*`
   // para que Vite (`vite build`) las reemplace estáticamente al publicar.
+  // Si las variables no están presentes en el entorno publicado, se usa el respaldo público.
   const hasViteEnv = typeof import.meta !== 'undefined' && Boolean(import.meta.env);
-  const apiKey = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_API_KEY : '') || '').trim();
-  const authDomain = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_AUTH_DOMAIN : '') || '').trim();
-  const projectId = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_PROJECT_ID : '') || '').trim();
-  const storageBucket = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_STORAGE_BUCKET : '') || '').trim();
-  const messagingSenderId = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_MESSAGING_SENDER_ID : '') || '').trim();
-  const appId = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_APP_ID : '') || '').trim();
+  const apiKey = (
+    (hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_API_KEY : '') ||
+    demoFallbackConfig.apiKey ||
+    ''
+  ).trim();
+  const authDomain = (
+    (hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_AUTH_DOMAIN : '') ||
+    demoFallbackConfig.authDomain ||
+    ''
+  ).trim();
+  const projectId = (
+    (hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_PROJECT_ID : '') ||
+    demoFallbackConfig.projectId ||
+    ''
+  ).trim();
+  const storageBucket = (
+    (hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_STORAGE_BUCKET : '') ||
+    demoFallbackConfig.storageBucket ||
+    ''
+  ).trim();
+  const messagingSenderId = (
+    (hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_MESSAGING_SENDER_ID : '') ||
+    demoFallbackConfig.messagingSenderId ||
+    ''
+  ).trim();
+  const appId = (
+    (hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_APP_ID : '') ||
+    demoFallbackConfig.appId ||
+    ''
+  ).trim();
 
-  // Si no se definió ninguna variable, el entorno demo está pendiente de configuración externa.
+  // Si tampoco hay respaldo ni variables, el entorno demo está pendiente de configuración.
   if (!apiKey && !authDomain && !projectId && !appId) {
     return { config: null, error: null };
   }
