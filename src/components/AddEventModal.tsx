@@ -3,9 +3,12 @@ import { X, Calendar as CalendarIcon, Clock, Users, User, UserCheck, Layout, Tag
 import Swal from 'sweetalert2';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { db, auth } from '../firebase';
+import { db as prodDb, auth as prodAuth } from '../firebase';
+import { useDemoRuntime } from '../demo/DemoRuntimeContext';
 import { collection, addDoc, doc, updateDoc, deleteDoc, query, where, getDocs } from 'firebase/firestore';
 import { EVENT_TYPES, ROOMS, EventData, EventType, RoomLayout, getRoomForEvent, AgendaItemType, ADMIN_EMAIL, UserProfileEntry, isJuanUid, formatTime12h, formatTimeRange12h } from '../types';
+import { QuoteToReservationPrefill } from '../types/quotes';
+import { getEventExpiresAtTimestamp, getExpiresAtUpdatePatch } from '../utils/eventRetention';
 
 interface Props {
   onClose: () => void;
@@ -13,6 +16,8 @@ interface Props {
   editingEvent?: EventData | null;
   initialItemType?: AgendaItemType;
   usersProfile?: Record<string, UserProfileEntry>;
+  quotePrefill?: QuoteToReservationPrefill | null;
+  onQuoteConverted?: (quoteId: string, eventId: string) => Promise<void> | void;
 }
 
 export function formatClientName(value: string): string {
@@ -55,12 +60,16 @@ export function formatClientName(value: string): string {
     .join(' ');
 }
 
-export function AddEventModal({ onClose, selectedDateStr, editingEvent, initialItemType, usersProfile }: Props) {
+export function AddEventModal({ onClose, selectedDateStr, editingEvent, initialItemType, usersProfile, quotePrefill, onQuoteConverted }: Props) {
+  const demoRuntime = useDemoRuntime();
+  const db = demoRuntime?.isDemo ? demoRuntime.db : prodDb;
+  const auth = demoRuntime?.isDemo ? demoRuntime.auth : prodAuth;
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showSetup, setShowSetup] = useState(window.innerWidth >= 768);
   const [isClosing, setIsClosing] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const quoteConversionDoneRef = useRef(false);
 
   const isJuanAdmin = useMemo(() => {
     const email = (auth?.currentUser?.email || '').toLowerCase().trim();
@@ -84,31 +93,32 @@ export function AddEventModal({ onClose, selectedDateStr, editingEvent, initialI
   
   const [itemType, setItemType] = useState<AgendaItemType>(() => {
     if (editingEvent) return editingEvent.itemType || 'reserva';
+    if (quotePrefill) return 'reserva';
     return initialItemType || 'reserva';
   });
   const [assignedTo, setAssignedTo] = useState(editingEvent?.assignedTo ?? '');
   const [isReminderCompleted, setIsReminderCompleted] = useState(editingEvent?.isCompleted ?? false);
   
-  const [eventName, setEventName] = useState(editingEvent?.eventName ?? '');
-  const [clientName, setClientName] = useState(() => formatClientName(editingEvent?.clientName ?? ''));
-  const [clientPhone, setClientPhone] = useState(editingEvent?.clientPhone ?? '');
+  const [eventName, setEventName] = useState(editingEvent?.eventName ?? quotePrefill?.eventName ?? '');
+  const [clientName, setClientName] = useState(() => formatClientName(editingEvent?.clientName ?? quotePrefill?.clientName ?? ''));
+  const [clientPhone, setClientPhone] = useState(editingEvent?.clientPhone ?? quotePrefill?.clientPhone ?? '');
   const [type, setType] = useState<EventType | ''>(editingEvent?.type ?? '');
   const [customType, setCustomType] = useState('');
   const [roomId, setRoomId] = useState(() => {
-    if (!editingEvent) return '';
+    if (!editingEvent) return quotePrefill?.roomId ?? '';
     const r = getRoomForEvent(editingEvent);
     return r ? r.id : (editingEvent.roomId || '');
   });
   const [modalFloorFilter, setModalFloorFilter] = useState<'Todos' | 'Planta Baja' | 'Mezzanina'>('Todos');
-  const [attendees, setAttendees] = useState<number | ''>(editingEvent?.attendees ?? '');
-  const [date, setDate] = useState(editingEvent?.date ?? '');
+  const [attendees, setAttendees] = useState<number | ''>(editingEvent?.attendees ?? quotePrefill?.attendees ?? '');
+  const [date, setDate] = useState(editingEvent?.date ?? quotePrefill?.date ?? '');
   const [isMultiDateMode, setIsMultiDateMode] = useState(false);
   const [additionalDates, setAdditionalDates] = useState<string[]>([]);
   const [customDateSchedules, setCustomDateSchedules] = useState<Record<string, { startTime: string; endTime: string }>>({});
   const [editingScheduleDate, setEditingScheduleDate] = useState<string | null>(null);
   const [customDateInput, setCustomDateInput] = useState('');
-  const [startTime, setStartTime] = useState(editingEvent?.startTime ?? '');
-  const [endTime, setEndTime] = useState(editingEvent?.endTime ?? '');
+  const [startTime, setStartTime] = useState(editingEvent?.startTime ?? quotePrefill?.startTime ?? '');
+  const [endTime, setEndTime] = useState(editingEvent?.endTime ?? quotePrefill?.endTime ?? '');
   const [reservationStatus, setReservationStatus] = useState<'Confirmada' | 'Pre-reserva'>(
     editingEvent?.reservationStatus ?? 'Confirmada'
   );
@@ -330,7 +340,7 @@ export function AddEventModal({ onClose, selectedDateStr, editingEvent, initialI
     }
   };
   const [roomLayout, setRoomLayout] = useState<RoomLayout | ''>(() => {
-    const layout = editingEvent?.roomLayout as string | undefined;
+    const layout = (editingEvent?.roomLayout as string | undefined) ?? quotePrefill?.roomLayout;
     if (!layout) return '';
     if (layout === 'School') return 'Escuela';
     if (layout === 'Theater') return 'Auditorio';
@@ -339,7 +349,7 @@ export function AddEventModal({ onClose, selectedDateStr, editingEvent, initialI
     return layout as RoomLayout;
   });
   const [customRoomLayout, setCustomRoomLayout] = useState('');
-  const [notes, setNotes] = useState(editingEvent?.notes ?? '');
+  const [notes, setNotes] = useState(editingEvent?.notes ?? quotePrefill?.notes ?? '');
   const [resources, setResources] = useState({
     water: editingEvent?.resources?.water ?? false,
     coffee: editingEvent?.resources?.coffee ?? false,
@@ -348,7 +358,7 @@ export function AddEventModal({ onClose, selectedDateStr, editingEvent, initialI
   });
 
   // --- FINANZAS / PAGOS ---
-  const [totalCost, setTotalCost] = useState<number | ''>(editingEvent?.totalCost ?? '');
+  const [totalCost, setTotalCost] = useState<number | ''>(editingEvent?.totalCost ?? quotePrefill?.totalCost ?? '');
   const [depositUSD, setDepositUSD] = useState<number | ''>(editingEvent?.depositUSD ?? '');
   const [depositBS, setDepositBS] = useState<number | ''>(editingEvent?.depositBS ?? '');
   const [exchangeRate, setExchangeRate] = useState<number | ''>(editingEvent?.exchangeRate ?? '');
@@ -744,13 +754,19 @@ END:VCALENDAR`;
         return;
       }
 
+      const rescheduleExpiresAtPatch = getExpiresAtUpdatePatch(
+        editingEvent.itemType,
+        rescheduleDate,
+        Boolean(editingEvent.expiresAt)
+      );
       await updateDoc(doc(db, 'events', editingEvent.id), {
         date: rescheduleDate,
         startTime: rescheduleStartTime,
         endTime: rescheduleEndTime,
         isRescheduled: true,
         originalDate: origDate,
-        rescheduledAt: Date.now()
+        rescheduledAt: Date.now(),
+        ...rescheduleExpiresAtPatch
       });
 
       Swal.fire({
@@ -882,6 +898,7 @@ END:VCALENDAR`;
     if (itemType === 'recordatorio') {
       setLoading(true);
       try {
+        const expiresAtTs = getEventExpiresAtTimestamp('recordatorio', date);
         const payload: Partial<EventData> = {
           itemType: 'recordatorio',
           eventName: eventName.trim(),
@@ -895,7 +912,8 @@ END:VCALENDAR`;
           createdBy_Name: editingEvent ? (editingEvent.createdBy_Name || auth.currentUser.displayName || 'Staff') : (auth.currentUser.displayName ?? auth.currentUser.email ?? 'Staff'),
           createdAt: editingEvent?.createdAt ?? Date.now(),
           isCompleted: isReminderCompleted,
-          completedAt: isReminderCompleted ? (editingEvent?.completedAt ?? Date.now()) : null
+          completedAt: isReminderCompleted ? (editingEvent?.completedAt ?? Date.now()) : null,
+          ...(expiresAtTs ? { expiresAt: expiresAtTs } : {})
         };
 
         if (editingEvent) {
@@ -949,6 +967,7 @@ END:VCALENDAR`;
           }
         }
 
+        const expiresAtTs = getEventExpiresAtTimestamp('reunion', date);
         const payload: Partial<EventData> = {
           itemType: 'reunion',
           eventName: eventName.trim(),
@@ -962,7 +981,8 @@ END:VCALENDAR`;
           notes: notes?.trim() || '',
           createdBy: editingEvent ? editingEvent.createdBy : auth.currentUser.uid,
           createdBy_Name: editingEvent ? (editingEvent.createdBy_Name || auth.currentUser.displayName || 'Staff') : (auth.currentUser.displayName ?? auth.currentUser.email ?? 'Staff'),
-          createdAt: editingEvent?.createdAt ?? Date.now()
+          createdAt: editingEvent?.createdAt ?? Date.now(),
+          ...(expiresAtTs ? { expiresAt: expiresAtTs } : {})
         };
 
         if (editingEvent) {
@@ -1046,20 +1066,34 @@ END:VCALENDAR`;
       
       if (editingEvent) {
         const { startTime: dStart, endTime: dEnd } = getScheduleForDate(date);
+        const clearExpiresPatch = getExpiresAtUpdatePatch(
+          'reserva',
+          date,
+          Boolean(editingEvent.expiresAt)
+        );
         await updateDoc(doc(db, 'events', editingEvent.id), {
           ...basePayload,
           startTime: dStart,
-          endTime: dEnd
+          endTime: dEnd,
+          ...clearExpiresPatch
         });
       } else {
+        let firstCreatedEventId: string | null = null;
         for (const singleDate of targetDates) {
           const { startTime: dStart, endTime: dEnd } = getScheduleForDate(singleDate);
-          await addDoc(collection(db, 'events'), {
+          const createdRef = await addDoc(collection(db, 'events'), {
             ...basePayload,
             date: singleDate,
             startTime: dStart,
             endTime: dEnd
           });
+          if (!firstCreatedEventId) {
+            firstCreatedEventId = createdRef.id;
+          }
+        }
+        if (quotePrefill && onQuoteConverted && firstCreatedEventId && !quoteConversionDoneRef.current) {
+          quoteConversionDoneRef.current = true;
+          await onQuoteConverted(quotePrefill.quoteId, firstCreatedEventId);
         }
       }
       
@@ -1229,8 +1263,20 @@ END:VCALENDAR`;
         
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 minimal-scrollbar pb-8 relative">
           <form id="reservation-form" onSubmit={handleSubmit} className="space-y-6">
-            
-            {!editingEvent && (
+            {!editingEvent && quotePrefill && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
+                <Info size={16} className="text-[#FF9305] shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-[#182865]">
+                    Conversión desde Cotización {quotePrefill.quoteNumber}
+                  </p>
+                  <p className="mt-0.5 text-slate-600">
+                    Datos precargados automáticamente. Completa el tipo de evento, distribución y abono (regla del 20% o Cliente de Confianza) para registrar la reserva.
+                  </p>
+                </div>
+              </div>
+            )}
+            {!editingEvent && !quotePrefill && (
               <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-2xl mb-5 font-sans">
                 <button
                   type="button"

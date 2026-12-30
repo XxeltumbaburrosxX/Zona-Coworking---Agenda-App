@@ -51,6 +51,8 @@ export interface EventData {
   completedAt?: number;
   assignedTo?: string;
   salesRep?: string;
+  /** Campo opcional de expiración Firestore TTL (solo para itemType 'reunion' o 'recordatorio'). */
+  expiresAt?: unknown;
 }
 
 export type CommercialAdvisor = 'Juan' | 'Laura' | 'Yoanelis' | 'Directo / Coworking' | 'Otro';
@@ -160,7 +162,7 @@ export function isJuanName(name?: string | null): boolean {
   return n === 'juan' || n === 'juan medina';
 }
 
-export const TECH_ADMIN_EMAIL = 'adminf@zonacoworking.com';
+export const TECH_ADMIN_EMAIL = 'admin@zonacoworking.com';
 
 export function isJuanProfile(profile?: { email?: string; displayName?: string } | null): boolean {
   if (!profile) return false;

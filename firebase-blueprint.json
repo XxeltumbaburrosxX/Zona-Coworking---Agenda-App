@@ -25,6 +25,8 @@
           }
         },
         "roomLayout": { "type": "string", "description": "Layout strategy" },
+        "itemType": { "type": "string", "enum": ["reserva", "reunion", "recordatorio"], "description": "Kind of calendar entry" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Optional Firestore TTL Timestamp set 15 days after event date strictly for reunion and recordatorio; NEVER set on reserva or legacy documents without itemType." },
         "createdBy": { "type": "string", "description": "UID of the user who created it" },
         "createdAt": { "type": "number", "description": "Server timestamp of creation" }
       },
@@ -52,6 +54,157 @@
         "updatedBy": { "type": "string" }
       },
       "required": ["coffeeStatus", "waterStatus", "updatedAt", "updatedBy"]
+    },
+    "Quote": {
+      "title": "Quote",
+      "description": "Commercial quotation with immutable historical snapshot and optional reservation conversion reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "quoteNumber": { "type": "string", "maxLength": 30 },
+        "sequenceNumber": { "type": "number" },
+        "status": { "type": "string", "enum": ["Borrador", "Enviada", "Aceptada", "Rechazada", "Vencida"] },
+        "issueDate": { "type": "string", "maxLength": 10 },
+        "expirationDate": { "type": "string", "maxLength": 10 },
+        "responsibleName": { "type": "string", "maxLength": 100 },
+        "responsibleUid": { "type": "string", "maxLength": 128 },
+        "client": { "type": "object" },
+        "eventSchedule": { "type": "object" },
+        "items": { "type": "array" },
+        "currency": { "type": "string", "enum": ["USD", "VES", "EUR"] },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "taxEnabled": { "type": "boolean" },
+        "taxLabel": { "type": "string", "maxLength": 30 },
+        "taxRate": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "total": { "type": "number" },
+        "observations": { "type": "string", "maxLength": 1500 },
+        "termsAndConditions": { "type": "string", "maxLength": 1500 },
+        "snapshotVersion": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 120 },
+        "statusHistory": { "type": "array" },
+        "convertedEventId": { "type": "string", "maxLength": 128 },
+        "convertedAt": { "type": "number" },
+        "convertedBy": { "type": "string", "maxLength": 128 },
+        "archived": { "type": "boolean" },
+        "archivedAt": { "type": "number" },
+        "archivedBy": { "type": "string", "maxLength": 120 },
+        "archivedByUid": { "type": "string", "maxLength": 128 },
+        "deletedAt": { "type": "number" },
+        "deletedBy": { "type": "string", "maxLength": 120 },
+        "deletedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "id",
+        "quoteNumber",
+        "sequenceNumber",
+        "status",
+        "issueDate",
+        "responsibleName",
+        "responsibleUid",
+        "client",
+        "items",
+        "currency",
+        "discountType",
+        "discountValue",
+        "discountAmount",
+        "taxEnabled",
+        "taxRate",
+        "taxAmount",
+        "subtotal",
+        "total",
+        "snapshotVersion",
+        "createdAt",
+        "updatedAt",
+        "createdBy",
+        "statusHistory"
+      ]
+    },
+    "Receipt": {
+      "title": "Receipt",
+      "description": "Independent administrative receipt snapshot with archive and soft-delete traceability. Shared strictly between authorized accounts; never marks /events as paid.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "receiptNumber": { "type": "string", "maxLength": 30 },
+        "sequenceNumber": { "type": "number" },
+        "status": { "type": "string", "enum": ["Borrador", "Emitido", "Anulado"] },
+        "issueDate": { "type": "string", "maxLength": 10 },
+        "responsibleName": { "type": "string", "maxLength": 100 },
+        "responsibleUid": { "type": "string", "maxLength": 128 },
+        "client": { "type": "object" },
+        "commercialInfo": { "type": "object" },
+        "items": { "type": "array" },
+        "currency": { "type": "string", "enum": ["USD", "VES", "EUR"] },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "taxEnabled": { "type": "boolean" },
+        "taxLabel": { "type": "string", "maxLength": 30 },
+        "taxRate": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "total": { "type": "number" },
+        "note": { "type": "string", "maxLength": 1500 },
+        "sourceQuoteId": { "type": "string", "maxLength": 128 },
+        "sourceQuoteNumber": { "type": "string", "maxLength": 40 },
+        "snapshotVersion": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 120 },
+        "statusHistory": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "archivedAt": { "type": "number" },
+        "archivedBy": { "type": "string", "maxLength": 120 },
+        "archivedByUid": { "type": "string", "maxLength": 128 },
+        "deletedAt": { "type": "number" },
+        "deletedBy": { "type": "string", "maxLength": 120 },
+        "deletedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "id",
+        "receiptNumber",
+        "sequenceNumber",
+        "status",
+        "issueDate",
+        "responsibleName",
+        "responsibleUid",
+        "client",
+        "items",
+        "currency",
+        "discountType",
+        "discountValue",
+        "discountAmount",
+        "taxEnabled",
+        "taxRate",
+        "taxAmount",
+        "subtotal",
+        "total",
+        "snapshotVersion",
+        "createdAt",
+        "updatedAt",
+        "createdBy",
+        "statusHistory"
+      ]
+    },
+    "QuoteCounter": {
+      "title": "QuoteCounter",
+      "description": "Atomic sequential counter for non-duplicate monthly/yearly numbering of quotes and receipts.",
+      "type": "object",
+      "properties": {
+        "year": { "type": "number" },
+        "month": { "type": "number" },
+        "lastSequence": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["year", "lastSequence", "updatedAt"]
     }
   },
   "firestore": {
@@ -61,11 +214,23 @@
     },
     "/events/{eventId}": {
       "schema": { "$ref": "#/entities/Event" },
-      "description": "Stores scheduled events for the rooms."
+      "description": "Stores scheduled events for the rooms. TTL on expiresAt applies strictly to reunion and recordatorio."
     },
     "/inventory/{inventoryId}": {
       "schema": { "$ref": "#/entities/Inventory" },
       "description": "Stores current status of logistic resources like coffee and water."
+    },
+    "/quotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/Quote" },
+      "description": "Stores shared commercial quotes separately from /events (strictly admin@zonacoworking.com and jumesco@gmail.com)."
+    },
+    "/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/Receipt" },
+      "description": "Stores shared administrative receipts separately from /events (strictly admin@zonacoworking.com and jumesco@gmail.com)."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/QuoteCounter" },
+      "description": "Stores transactional independent monthly/yearly counters for quote and receipt numbers."
     }
   }
 }

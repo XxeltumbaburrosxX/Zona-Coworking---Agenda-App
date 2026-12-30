@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { EventData, ROOMS, getRoomForEvent, ADMIN_EMAIL, UserProfileEntry, isJuanUid } from '../types';
+import { EventData, ROOMS, getRoomForEvent, ADMIN_EMAIL, TECH_ADMIN_EMAIL, UserProfileEntry, isJuanUid } from '../types';
+import { DEMO_EMAIL } from '../config/demoConfig';
 import { 
   Calendar as CalendarIcon, Award, Share2, Users, Building2, 
   MapPin, TrendingUp, TrendingDown, ArrowRightLeft, 
@@ -16,6 +17,7 @@ interface Props {
   events: EventData[];
   currentUserEmail?: string | null;
   usersProfile?: Record<string, UserProfileEntry>;
+  isDemoMode?: boolean;
 }
 
 const MONTH_NAMES = [
@@ -25,10 +27,14 @@ const MONTH_NAMES = [
 
 type PeriodSelect = { year: number; month: number } | 'ALL';
 
-export function MetricsDashboard({ events, currentUserEmail, usersProfile }: Props) {
-  const isAuthorized = currentUserEmail?.toLowerCase().trim() === ADMIN_EMAIL.toLowerCase();
+export function MetricsDashboard({ events, currentUserEmail, usersProfile, isDemoMode = false }: Props) {
+  const normalizedEmail = currentUserEmail?.toLowerCase().trim();
+  const isAuthorized =
+    normalizedEmail === ADMIN_EMAIL.toLowerCase() ||
+    normalizedEmail === TECH_ADMIN_EMAIL.toLowerCase() ||
+    (Boolean(isDemoMode) && normalizedEmail === DEMO_EMAIL);
 
-  // If user is not the authorized administrator, render nothing (no message, no exposure)
+  // If user is not the authorized administrator (or isolated demo session), render nothing
   if (!isAuthorized) {
     return null;
   }

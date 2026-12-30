@@ -1,10 +1,18 @@
 import React, { useState, FormEvent } from 'react';
-import { Mail, KeyRound, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { Mail, KeyRound, ShieldAlert } from 'lucide-react';
 import { auth } from '../firebase';
+import { demoAuth, demoConfigError, isDemoFirebaseReady } from '../demo/demoFirebase';
+import { isDemoEmail } from '../config/demoConfig';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { LOGO_COLOR } from '../types';
 
-export function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
+export function LoginScreen({
+  onLoginSuccess,
+  externalError,
+}: {
+  onLoginSuccess: () => void;
+  externalError?: string;
+}) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -12,16 +20,31 @@ export function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) 
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!auth) {
-      setError('Error de conexión a Firebase.');
-      return;
-    }
+    const trimmedEmail = email.trim();
     setError('');
     setLoading(true);
 
     try {
-      // Sign in standard credentials
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      // Aislamiento estricto: la cuenta demo NUNCA se autentica contra el Firebase de producción.
+      if (isDemoEmail(trimmedEmail)) {
+        if (!isDemoFirebaseReady || !demoAuth) {
+          setError(
+            demoConfigError ||
+              'El entorno de demostración independiente aún no está configurado (variables VITE_DEMO_FIREBASE_*). No se inició sesión en producción.'
+          );
+          return;
+        }
+        await signInWithEmailAndPassword(demoAuth, trimmedEmail, password);
+        onLoginSuccess();
+        return;
+      }
+
+      if (!auth) {
+        setError('Error de conexión a Firebase.');
+        return;
+      }
+
+      await signInWithEmailAndPassword(auth, trimmedEmail, password);
       onLoginSuccess();
     } catch (err: any) {
       console.error('Auth action error:', err);
@@ -36,6 +59,8 @@ export function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) 
       setLoading(false);
     }
   };
+
+  const displayedError = error || externalError || '';
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#F3F4F6] p-4 text-slate-800 font-sans">
@@ -53,10 +78,10 @@ export function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) 
         </p>
 
         <form className="w-full space-y-4" onSubmit={handleSubmit}>
-          {error && (
+          {displayedError && (
             <div className="bg-red-50 text-red-600 px-4 py-3 rounded-xl text-xs font-semibold border border-red-100 flex gap-2 items-center">
               <ShieldAlert size={16} className="shrink-0" />
-              <span>{error}</span>
+              <span>{displayedError}</span>
             </div>
           )}
 

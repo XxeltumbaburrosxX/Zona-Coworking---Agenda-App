@@ -1,49 +1,115 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Catch-all
+    // Catch-all deny
     match /{document=**} {
       allow read, write: if false;
     }
 
     // Helpers
     function isSignedIn() { return request.auth != null; }
+    function isVerifiedUser() { return isSignedIn() && request.auth.token.email_verified == true; }
     function incoming() { return request.resource.data; }
     function existing() { return resource.data; }
     function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
 
-    // Events
+    // Administrative access to /quotes, /receipts and /counters
+    // Strictly limited to the authorized verified account (no extra reads).
+    function isDocumentsAuthorizedUser() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in [
+          'admin@zonacoworking.com'
+        ];
+    }
+
+    // Users
+    function isValidUser(data) {
+      return data.keys().hasAll(['colorSelected'])
+        && data.colorSelected is bool;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow create, update: if isSignedIn()
+        && request.auth.uid == userId
+        && isValidUser(incoming());
+    }
+
+    // Users Config (Color & profile information)
+    match /users_config/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Events (Preserves reservas & legacy docs; allows reunion/recordatorio; enforces TTL guard on expiresAt)
+    function isValidEventRetention(data) {
+      // Only reuniones and recordatorios may carry the Firestore TTL timestamp field `expiresAt`.
+      // Reservas and legacy documents without `itemType` must NEVER carry `expiresAt`.
+      return !('expiresAt' in data)
+        || (
+          'itemType' in data
+          && data.itemType in ['reunion', 'recordatorio']
+          && data.expiresAt is timestamp
+        );
+    }
+
     function isValidEvent(data) {
-      return data.keys().hasAll(['eventName', 'clientName', 'type', 'roomId', 'attendees', 'date', 'startTime', 'endTime', 'createdBy'])
+      return data.keys().hasAll(['eventName', 'date', 'createdBy'])
         && data.eventName is string && data.eventName.size() > 0 && data.eventName.size() <= 100
-        && data.clientName is string && data.clientName.size() > 0 && data.clientName.size() <= 100
-        && data.type is string && data.type.size() > 0 && data.type.size() <= 100
-        && data.roomId is string && data.roomId.size() > 0 && data.roomId.size() <= 100
-        && data.attendees is number && data.attendees > 0 && data.attendees <= 500
         && data.date is string && data.date.size() == 10
-        && data.startTime is string && data.startTime.size() == 5
-        && data.endTime is string && data.endTime.size() == 5
-        && data.createdBy == request.auth.uid;
+        && data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() <= 128
+        && isValidEventRetention(data)
+        && (
+          (
+            'itemType' in data && data.itemType == 'recordatorio'
+            && (!('startTime' in data) || (data.startTime is string && (data.startTime.size() == 0 || data.startTime.size() == 5)))
+            && (!('endTime' in data) || (data.endTime is string && (data.endTime.size() == 0 || data.endTime.size() == 5)))
+            && (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 100))
+          )
+          ||
+          (
+            'itemType' in data && data.itemType == 'reunion'
+            && data.keys().hasAll(['startTime', 'endTime'])
+            && data.startTime is string && data.startTime.size() == 5
+            && data.endTime is string && data.endTime.size() == 5
+            && (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 100))
+            && (!('attendees' in data) || (data.attendees is number && data.attendees >= 0 && data.attendees <= 500))
+            && (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 100))
+          )
+          ||
+          (
+            (!('itemType' in data) || data.itemType == 'reserva')
+            && data.keys().hasAll(['clientName', 'type', 'roomId', 'attendees', 'startTime', 'endTime'])
+            && data.clientName is string && data.clientName.size() > 0 && data.clientName.size() <= 100
+            && data.type is string && data.type.size() > 0 && data.type.size() <= 100
+            && data.roomId is string && data.roomId.size() > 0 && data.roomId.size() <= 100
+            && data.attendees is number && data.attendees > 0 && data.attendees <= 500
+            && data.startTime is string && data.startTime.size() == 5
+            && data.endTime is string && data.endTime.size() == 5
+          )
+        );
     }
 
     match /events/{eventId} {
       allow get: if isSignedIn() && isValidId(eventId);
-      allow list: if isSignedIn(); // Open to team
+      allow list: if isSignedIn();
 
-      allow create: if isSignedIn() 
-        && isValidId(eventId) 
-        && isValidEvent(incoming());
-
-      allow update: if isSignedIn() 
+      allow create: if isSignedIn()
         && isValidId(eventId)
-        && incoming().createdBy == existing().createdBy // immutable
+        && incoming().createdBy == request.auth.uid
         && isValidEvent(incoming());
 
-      allow delete: if isSignedIn() 
-        && isValidId(eventId); // For coworking tool, allow any signed-in user to delete or limit to owner? Keep it simple: team can delete
+      allow update: if isSignedIn()
+        && isValidId(eventId)
+        && incoming().createdBy == existing().createdBy
+        && isValidEvent(incoming());
+
+      allow delete: if isSignedIn()
+        && isValidId(eventId);
     }
 
-    // Inventory
+    // Inventory (Preserved unchanged)
     function isValidInventory(data) {
       return data.keys().hasAll(['coffeeStatus', 'waterStatus'])
         && data.coffeeStatus is string && data.coffeeStatus.size() >= 3 && data.coffeeStatus.size() <= 10
@@ -51,10 +117,9 @@ service cloud.firestore {
     }
 
     match /inventory/{inventoryId} {
-      // Only one doc realistically, e.g., 'dispensers'
       allow get: if isSignedIn() && isValidId(inventoryId);
       allow list: if isSignedIn();
-      
+
       allow create: if isSignedIn()
         && isValidId(inventoryId)
         && isValidInventory(incoming());
@@ -63,6 +128,272 @@ service cloud.firestore {
         && isValidId(inventoryId)
         && isValidInventory(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(['coffeeStatus', 'waterStatus']);
+    }
+
+    // Counters (Atomic sequential monthly/yearly numbering for quotes and receipts — shared only by authorized users)
+    function isValidDocumentCounter(data) {
+      return data.keys().hasAll(['year', 'lastSequence', 'updatedAt'])
+        && data.keys().hasOnly(['year', 'month', 'lastSequence', 'updatedAt'])
+        && data.year is number && data.year >= 2024 && data.year <= 2100
+        && (!('month' in data) || (data.month is number && data.month >= 1 && data.month <= 12))
+        && data.lastSequence is number && data.lastSequence >= 1
+        && data.updatedAt is number;
+    }
+
+    function isValidCounterId(counterId) {
+      return counterId.matches('^(quotes|receipts|documents)_[0-9]{4}(_[0-9]{2})?$');
+    }
+
+    match /counters/{counterId} {
+      allow get: if isDocumentsAuthorizedUser()
+        && isValidId(counterId)
+        && isValidCounterId(counterId);
+
+      allow create: if isDocumentsAuthorizedUser()
+        && isValidId(counterId)
+        && isValidCounterId(counterId)
+        && isValidDocumentCounter(incoming())
+        && incoming().lastSequence == 1;
+
+      allow update: if isDocumentsAuthorizedUser()
+        && isValidId(counterId)
+        && isValidCounterId(counterId)
+        && isValidDocumentCounter(incoming())
+        && incoming().year == existing().year
+        && (!('month' in existing()) || incoming().month == existing().month)
+        && incoming().lastSequence == existing().lastSequence + 1;
+    }
+
+    // Quotes (Shared strictly between authorized users, never mixed with /events)
+    function isValidQuote(data) {
+      return data.keys().hasAll([
+          'id', 'quoteNumber', 'sequenceNumber', 'status', 'issueDate',
+          'responsibleName', 'responsibleUid', 'client', 'items', 'currency',
+          'discountType', 'discountValue', 'discountAmount', 'taxEnabled',
+          'taxRate', 'taxAmount', 'subtotal', 'total', 'snapshotVersion',
+          'createdAt', 'updatedAt', 'createdBy', 'statusHistory'
+        ])
+        && data.keys().hasOnly([
+          'id', 'quoteNumber', 'sequenceNumber', 'status', 'issueDate',
+          'expirationDate', 'responsibleName', 'responsibleUid', 'client',
+          'commercialConditions', 'eventSchedule', 'items', 'currency',
+          'discountType', 'discountValue', 'discountAmount', 'taxEnabled',
+          'taxLabel', 'taxRate', 'taxAmount', 'subtotal', 'total',
+          'observations', 'termsAndConditions', 'snapshotVersion',
+          'createdAt', 'updatedAt', 'createdBy', 'createdByEmail',
+          'statusHistory', 'convertedEventId', 'convertedAt', 'convertedBy',
+          'archived', 'archivedAt', 'archivedBy', 'archivedByUid',
+          'deletedAt', 'deletedBy', 'deletedByUid'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.quoteNumber is string && data.quoteNumber.size() >= 8 && data.quoteNumber.size() <= 30
+        && data.sequenceNumber is number && data.sequenceNumber >= 1
+        && data.status in ['Borrador', 'Enviada', 'Aceptada', 'Rechazada', 'Vencida']
+        && data.issueDate is string && data.issueDate.size() == 10
+        && (!('expirationDate' in data) || (data.expirationDate is string && data.expirationDate.size() == 10))
+        && data.responsibleName is string && data.responsibleName.size() > 0 && data.responsibleName.size() <= 100
+        && data.responsibleUid is string && data.responsibleUid.size() > 0 && data.responsibleUid.size() <= 128
+        && data.client is map
+        && data.client.name is string && data.client.name.size() > 0 && data.client.name.size() <= 120
+        && data.client.phone is string && data.client.phone.size() <= 40
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.currency in ['USD', 'VES', 'EUR']
+        && data.discountType in ['percentage', 'fixed']
+        && data.discountValue is number && data.discountValue >= 0
+        && data.discountAmount is number && data.discountAmount >= 0
+        && data.taxEnabled is bool
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100
+        && data.taxAmount is number && data.taxAmount >= 0
+        && data.subtotal is number && data.subtotal >= 0
+        && data.total is number && data.total >= 0
+        && (!('observations' in data) || (data.observations is string && data.observations.size() <= 1500))
+        && (!('termsAndConditions' in data) || (data.termsAndConditions is string && data.termsAndConditions.size() <= 1500))
+        && (!('archived' in data) || data.archived is bool)
+        && (!('archivedAt' in data) || data.archivedAt is number)
+        && (!('archivedBy' in data) || (data.archivedBy is string && data.archivedBy.size() <= 120))
+        && (!('archivedByUid' in data) || (data.archivedByUid is string && data.archivedByUid.size() <= 128))
+        && (!('deletedAt' in data) || data.deletedAt is number)
+        && (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 120))
+        && (!('deletedByUid' in data) || (data.deletedByUid is string && data.deletedByUid.size() <= 128))
+        && data.snapshotVersion is number && data.snapshotVersion >= 1
+        && data.createdAt is number
+        && data.updatedAt is number
+        && data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() <= 128
+        && data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 100 && data.statusHistory[0] is map;
+    }
+
+    match /quotes/{quoteId} {
+      allow get: if isDocumentsAuthorizedUser()
+        && isValidId(quoteId);
+
+      allow list: if isDocumentsAuthorizedUser();
+
+      allow create: if isDocumentsAuthorizedUser()
+        && isValidId(quoteId)
+        && isValidQuote(incoming())
+        && incoming().id == quoteId
+        && incoming().createdBy == request.auth.uid
+        && incoming().status in ['Borrador', 'Enviada'];
+
+      allow update: if isDocumentsAuthorizedUser()
+        && isValidId(quoteId)
+        && isValidQuote(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().quoteNumber == existing().quoteNumber
+        && incoming().sequenceNumber == existing().sequenceNumber
+        && incoming().createdAt == existing().createdAt
+        && !('deletedAt' in existing())
+        && (
+          // Action 1: Edit draft quote (forbidden once sent/accepted/rejected/expired)
+          (existing().status == 'Borrador'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'issueDate', 'expirationDate', 'responsibleName', 'status', 'client',
+              'commercialConditions', 'eventSchedule', 'items', 'currency', 'discountType',
+              'discountValue', 'discountAmount', 'taxEnabled', 'taxLabel', 'taxRate', 'taxAmount',
+              'subtotal', 'total', 'observations', 'termsAndConditions',
+              'updatedAt', 'statusHistory'
+            ]))
+          ||
+          // Action 2: Manual status update (keeps original items and amounts immutable)
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'statusHistory'])
+          ||
+          // Action 3: Single-use conversion lock on an accepted quote
+          (existing().status == 'Aceptada'
+            && !('convertedEventId' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'convertedEventId', 'convertedAt', 'convertedBy', 'updatedAt', 'statusHistory'
+            ]))
+          ||
+          // Action 4: Archive or restore (keeps items, client, totals, and numbering immutable)
+          (incoming().archived is bool
+            && incoming().archivedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'archived', 'archivedAt', 'archivedBy', 'archivedByUid', 'updatedAt', 'statusHistory'
+            ]))
+          ||
+          // Action 5: One-way soft-delete with audit trail (never decrements counters or deletes receipts)
+          (incoming().deletedAt is number
+            && incoming().deletedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'deletedAt', 'deletedBy', 'deletedByUid', 'updatedAt', 'statusHistory'
+            ]))
+        );
+
+      allow delete: if isDocumentsAuthorizedUser()
+        && isValidId(quoteId)
+        && existing().status == 'Borrador';
+    }
+
+    // Receipts (Shared strictly between authorized users, NEVER auto-marks /events as paid)
+    function isValidReceipt(data) {
+      return data.keys().hasAll([
+          'id', 'receiptNumber', 'sequenceNumber', 'status', 'issueDate',
+          'responsibleName', 'responsibleUid', 'client', 'items', 'currency',
+          'discountType', 'discountValue', 'discountAmount', 'taxEnabled',
+          'taxRate', 'taxAmount', 'subtotal', 'total', 'snapshotVersion',
+          'createdAt', 'updatedAt', 'createdBy', 'statusHistory'
+        ])
+        && data.keys().hasOnly([
+          'id', 'receiptNumber', 'sequenceNumber', 'status', 'issueDate',
+          'responsibleName', 'responsibleUid', 'client', 'commercialInfo',
+          'items', 'currency', 'discountType', 'discountValue', 'discountAmount',
+          'taxEnabled', 'taxLabel', 'taxRate', 'taxAmount', 'subtotal', 'total',
+          'note', 'sourceQuoteId', 'sourceQuoteNumber', 'snapshotVersion', 'createdAt',
+          'updatedAt', 'createdBy', 'createdByEmail', 'statusHistory',
+          'archived', 'archivedAt', 'archivedBy', 'archivedByUid',
+          'deletedAt', 'deletedBy', 'deletedByUid'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.receiptNumber is string && data.receiptNumber.size() >= 8 && data.receiptNumber.size() <= 30
+        && data.sequenceNumber is number && data.sequenceNumber >= 1
+        && data.status in ['Borrador', 'Emitido', 'Anulado']
+        && data.issueDate is string && data.issueDate.size() == 10
+        && data.responsibleName is string && data.responsibleName.size() > 0 && data.responsibleName.size() <= 100
+        && data.responsibleUid is string && data.responsibleUid.size() > 0 && data.responsibleUid.size() <= 128
+        && data.client is map
+        && data.client.name is string && data.client.name.size() > 0 && data.client.name.size() <= 120
+        && data.client.phone is string && data.client.phone.size() <= 40
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.currency in ['USD', 'VES', 'EUR']
+        && data.discountType in ['percentage', 'fixed']
+        && data.discountValue is number && data.discountValue >= 0
+        && data.discountAmount is number && data.discountAmount >= 0
+        && data.taxEnabled is bool
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100
+        && data.taxAmount is number && data.taxAmount >= 0
+        && data.subtotal is number && data.subtotal >= 0
+        && data.total is number && data.total >= 0
+        && (!('note' in data) || (data.note is string && data.note.size() <= 1500))
+        && (!('sourceQuoteId' in data) || (data.sourceQuoteId is string && data.sourceQuoteId.size() <= 128))
+        && (!('sourceQuoteNumber' in data) || (data.sourceQuoteNumber is string && data.sourceQuoteNumber.size() <= 40))
+        && (!('archived' in data) || data.archived is bool)
+        && (!('archivedAt' in data) || data.archivedAt is number)
+        && (!('archivedBy' in data) || (data.archivedBy is string && data.archivedBy.size() <= 120))
+        && (!('archivedByUid' in data) || (data.archivedByUid is string && data.archivedByUid.size() <= 128))
+        && (!('deletedAt' in data) || data.deletedAt is number)
+        && (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 120))
+        && (!('deletedByUid' in data) || (data.deletedByUid is string && data.deletedByUid.size() <= 128))
+        && data.snapshotVersion is number && data.snapshotVersion >= 1
+        && data.createdAt is number
+        && data.updatedAt is number
+        && data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() <= 128
+        && data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 100 && data.statusHistory[0] is map;
+    }
+
+    match /receipts/{receiptId} {
+      allow get: if isDocumentsAuthorizedUser()
+        && isValidId(receiptId);
+
+      allow list: if isDocumentsAuthorizedUser();
+
+      allow create: if isDocumentsAuthorizedUser()
+        && isValidId(receiptId)
+        && isValidReceipt(incoming())
+        && incoming().id == receiptId
+        && incoming().createdBy == request.auth.uid
+        && incoming().status in ['Borrador', 'Emitido'];
+
+      allow update: if isDocumentsAuthorizedUser()
+        && isValidId(receiptId)
+        && isValidReceipt(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().receiptNumber == existing().receiptNumber
+        && incoming().sequenceNumber == existing().sequenceNumber
+        && incoming().createdAt == existing().createdAt
+        && !('deletedAt' in existing())
+        && (
+          // Action 1: Edit draft receipt (forbidden once Emitido/Anulado)
+          (existing().status == 'Borrador'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'issueDate', 'responsibleName', 'status', 'client', 'commercialInfo',
+              'items', 'currency', 'discountType', 'discountValue', 'discountAmount',
+              'taxEnabled', 'taxLabel', 'taxRate', 'taxAmount', 'subtotal', 'total',
+              'note', 'sourceQuoteId', 'sourceQuoteNumber', 'updatedAt', 'statusHistory'
+            ]))
+          ||
+          // Action 2: Manual status transition (keeps items, client, and totals immutable)
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'statusHistory'])
+          ||
+          // Action 3: Archive or restore (keeps items, client, totals, and numbering immutable)
+          (incoming().archived is bool
+            && incoming().archivedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'archived', 'archivedAt', 'archivedBy', 'archivedByUid', 'updatedAt', 'statusHistory'
+            ]))
+          ||
+          // Action 4: One-way soft-delete with audit trail (never decrements counters or alters quotes)
+          (incoming().deletedAt is number
+            && incoming().deletedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'deletedAt', 'deletedBy', 'deletedByUid', 'updatedAt', 'statusHistory'
+            ]))
+        );
+
+      allow delete: if isDocumentsAuthorizedUser()
+        && isValidId(receiptId)
+        && existing().status == 'Borrador';
     }
   }
 }

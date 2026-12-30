@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Reglas EXCLUSIVAS para el proyecto Firebase INDEPENDIENTE de demostración.
+    // NUNCA copiar estas reglas al proyecto de producción (juego-impostor-234c7).
+
+    // Deny por defecto
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isDemoUser() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'demo@zonacoworking.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // Centinela de carga inicial (solo datos ficticios)
+    match /meta/{docId} {
+      allow get: if isDemoUser() && docId == 'demo_seed_v1';
+      allow create: if isDemoUser() && docId == 'demo_seed_v1';
+    }
+
+    // Perfil del usuario demo
+    match /users_config/{userId} {
+      allow read: if isDemoUser();
+      allow create, update: if isDemoUser() && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      allow get: if isDemoUser() && request.auth.uid == userId;
+      allow create, update: if isDemoUser() && request.auth.uid == userId;
+    }
+
+    // Eventos ficticios (reservas, reuniones, recordatorios)
+    function isValidDemoEvent(data) {
+      return data.keys().hasAll(['eventName', 'date', 'createdBy'])
+        && data.eventName is string && data.eventName.size() > 0 && data.eventName.size() <= 120
+        && data.date is string && data.date.size() == 10
+        && data.createdBy == request.auth.uid
+        && (!('expiresAt' in data) || (
+          'itemType' in data
+          && data.itemType in ['reunion', 'recordatorio']
+          && data.expiresAt is timestamp
+        ));
+    }
+
+    match /events/{eventId} {
+      allow get: if isDemoUser() && isValidId(eventId);
+      allow list: if isDemoUser();
+      allow create: if isDemoUser() && isValidId(eventId) && isValidDemoEvent(incoming());
+      allow update: if isDemoUser()
+        && isValidId(eventId)
+        && incoming().createdBy == existing().createdBy
+        && isValidDemoEvent(incoming());
+      allow delete: if isDemoUser() && isValidId(eventId);
+    }
+
+    // Contadores independientes para cotizaciones y recibos demo
+    match /counters/{counterId} {
+      allow get: if isDemoUser()
+        && isValidId(counterId)
+        && counterId.matches('^(quotes|receipts|documents)_[0-9]{4}(_[0-9]{2})?$');
+      allow create, update: if isDemoUser()
+        && isValidId(counterId)
+        && counterId.matches('^(quotes|receipts|documents)_[0-9]{4}(_[0-9]{2})?$')
+        && incoming().keys().hasAll(['year', 'lastSequence', 'updatedAt'])
+        && incoming().lastSequence is number && incoming().lastSequence >= 1;
+    }
+
+    // Cotizaciones ficticias
+    match /quotes/{quoteId} {
+      allow get: if isDemoUser() && isValidId(quoteId);
+      allow list: if isDemoUser();
+      allow create: if isDemoUser()
+        && isValidId(quoteId)
+        && incoming().id == quoteId
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isDemoUser()
+        && isValidId(quoteId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().quoteNumber == existing().quoteNumber
+        && incoming().sequenceNumber == existing().sequenceNumber
+        && !('deletedAt' in existing());
+      allow delete: if isDemoUser()
+        && isValidId(quoteId)
+        && existing().status == 'Borrador';
+    }
+
+    // Recibos ficticios
+    match /receipts/{receiptId} {
+      allow get: if isDemoUser() && isValidId(receiptId);
+      allow list: if isDemoUser();
+      allow create: if isDemoUser()
+        && isValidId(receiptId)
+        && incoming().id == receiptId
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isDemoUser()
+        && isValidId(receiptId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().receiptNumber == existing().receiptNumber
+        && incoming().sequenceNumber == existing().sequenceNumber
+        && !('deletedAt' in existing());
+      allow delete: if isDemoUser()
+        && isValidId(receiptId)
+        && existing().status == 'Borrador';
+    }
+  }
+}
