@@ -57,13 +57,15 @@ export function readDemoFirebaseConfig(): {
   config: DemoFirebaseWebConfig | null;
   error: string | null;
 } {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
-  const apiKey = (env.VITE_DEMO_FIREBASE_API_KEY || '').trim();
-  const authDomain = (env.VITE_DEMO_FIREBASE_AUTH_DOMAIN || '').trim();
-  const projectId = (env.VITE_DEMO_FIREBASE_PROJECT_ID || '').trim();
-  const storageBucket = (env.VITE_DEMO_FIREBASE_STORAGE_BUCKET || '').trim();
-  const messagingSenderId = (env.VITE_DEMO_FIREBASE_MESSAGING_SENDER_ID || '').trim();
-  const appId = (env.VITE_DEMO_FIREBASE_APP_ID || '').trim();
+  // IMPORTANTE: usar referencias literales a `import.meta.env.VITE_DEMO_FIREBASE_*`
+  // para que Vite (`vite build`) las reemplace estáticamente al publicar.
+  const hasViteEnv = typeof import.meta !== 'undefined' && Boolean(import.meta.env);
+  const apiKey = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_API_KEY : '') || '').trim();
+  const authDomain = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_AUTH_DOMAIN : '') || '').trim();
+  const projectId = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_PROJECT_ID : '') || '').trim();
+  const storageBucket = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_STORAGE_BUCKET : '') || '').trim();
+  const messagingSenderId = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_MESSAGING_SENDER_ID : '') || '').trim();
+  const appId = ((hasViteEnv ? import.meta.env.VITE_DEMO_FIREBASE_APP_ID : '') || '').trim();
 
   // Si no se definió ninguna variable, el entorno demo está pendiente de configuración externa.
   if (!apiKey && !authDomain && !projectId && !appId) {
